@@ -146,3 +146,14 @@ body {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+.reading {
+  max-width: 68ch;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.reading p + p {
+  margin-top: 0.85em;
+}

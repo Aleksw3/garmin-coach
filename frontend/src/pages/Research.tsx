@@ -117,10 +117,31 @@ function FetchBar() {
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="text-sm">
-      <span className="text-xs text-muted">{label}</span>
-      <div className="text-secondary">{children}</div>
+    <div>
+      <h3 className="text-xs font-semibold text-muted">{label}</h3>
+      <div className="reading mt-1 text-secondary">{children}</div>
     </div>
+  )
+}
+
+const ABSTRACT_SECTION = /^([A-Z][A-Z ,/&-]{2,40}): (.+)$/s
+
+function Abstract({ text }: { text: string }) {
+  return (
+    <>
+      {text
+        .split('\n')
+        .filter((line) => line.trim())
+        .map((line, index) => {
+          const section = ABSTRACT_SECTION.exec(line)
+          return (
+            <p key={index}>
+              {section && <strong className="font-semibold text-primary">{sentence(section[1])}. </strong>}
+              {section ? section[2] : line}
+            </p>
+          )
+        })}
+    </>
   )
 }
 
@@ -234,7 +255,7 @@ function EntryCard({ entry, library }: { entry: EvidenceEntry; library: Evidence
           href={paperUrl(entry)}
           target="_blank"
           rel="noreferrer"
-          className="min-w-0 flex-1 text-sm font-semibold text-primary hover:underline"
+          className="min-w-0 flex-1 text-base leading-snug font-semibold text-pretty text-primary hover:underline"
         >
           {entry.title}
         </a>
@@ -245,7 +266,7 @@ function EntryCard({ entry, library }: { entry: EvidenceEntry; library: Evidence
           Grade {entry.grade}
         </span>
       </div>
-      <p className="mt-0.5 text-xs text-muted">
+      <p className="mt-1 text-xs text-muted">
         {entry.citation}. {sentence(entry.design)}
         {entry.sample_size ? `, n = ${number(entry.sample_size)}` : ''}, effect {sentence(entry.effect).toLowerCase()}
       </p>
@@ -256,26 +277,22 @@ function EntryCard({ entry, library }: { entry: EvidenceEntry; library: Evidence
         {editing ? (
           <EntryEditor entry={entry} onDone={() => setEditing(false)} />
         ) : (
-          <div className="space-y-2">
-            <p className="border-l-2 border-accent pl-3 text-sm text-primary">{entry.takeaway}</p>
+          <div className="space-y-3">
+            <p className="reading border-l-2 border-accent pl-4 text-primary">{entry.takeaway}</p>
             {entry.notes && <Field label="Your notes">{entry.notes}</Field>}
-            <details className="text-xs text-muted">
+            <details className="text-sm text-muted">
               <summary className="cursor-pointer select-none">
                 Details: claim, population, intervention, outcome, limitations and abstract
               </summary>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <Field label="Claim">{entry.claim}</Field>
-                </div>
+              <div className="mt-3 space-y-4">
+                <Field label="Claim">{entry.claim}</Field>
                 <Field label="Population">{entry.population}</Field>
                 <Field label="Intervention">{entry.intervention}</Field>
                 <Field label="Outcome">{entry.outcome}</Field>
                 <Field label="Limitations">{entry.limitations}</Field>
-                <div className="sm:col-span-2">
-                  <Field label="Abstract">
-                    <span className="whitespace-pre-wrap">{entry.abstract}</span>
-                  </Field>
-                </div>
+                <Field label="Abstract">
+                  <Abstract text={entry.abstract} />
+                </Field>
               </div>
             </details>
           </div>
@@ -415,7 +432,7 @@ function SearchHit({ hit, chosen, onToggle }: { hit: PubMedHit; chosen: boolean;
           href={`https://pubmed.ncbi.nlm.nih.gov/${hit.pmid}/`}
           target="_blank"
           rel="noreferrer"
-          className="text-sm font-semibold text-primary hover:underline"
+          className="text-base leading-snug font-semibold text-pretty text-primary hover:underline"
         >
           {hit.title}
         </a>
@@ -423,9 +440,11 @@ function SearchHit({ hit, chosen, onToggle }: { hit: PubMedHit; chosen: boolean;
           {hitCitation(hit)}
           {hit.status && <span className="text-accent">. {STATUS_LABELS[hit.status]}</span>}
         </p>
-        <details className="mt-2 text-xs text-muted">
+        <details className="mt-2 text-sm text-muted">
           <summary className="cursor-pointer select-none">Abstract</summary>
-          <p className="mt-1 whitespace-pre-wrap text-secondary">{hit.abstract}</p>
+          <div className="reading mt-2 text-secondary">
+            <Abstract text={hit.abstract} />
+          </div>
         </details>
       </div>
     </section>

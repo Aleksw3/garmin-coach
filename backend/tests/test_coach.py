@@ -22,7 +22,6 @@ from garmin_coach.coach.usage import cost_usd
 from garmin_coach.config import Settings
 from garmin_coach.models import (
     Activity,
-    ActivityFeedback,
     ApiUsage,
     CoachNote,
     Conversation,
@@ -592,8 +591,19 @@ def test_feedback_stops_after_three_failed_attempts(seeded: sessionmaker[Session
     assert proactive.activity_feedback() == []
 
 
+def checkin_requests(claude: FakeClaude) -> list[Any]:
+    return [r for r in claude.requests if "morning check-in" in json.dumps(r["messages"])]
+
+
+def add_sleep(sessions: sessionmaker[Session], day: date) -> None:
+    with sessions() as session:
+        raw_store.put_daily(session, day, "sleep", daily("sleep", day))
+        rebuild_all(session)
+        session.commit()
+
+
 def test_checkin_waits_for_last_nights_sleep(seeded: sessionmaker[Session]) -> None:
-    claude = FakeClaude([text_reply("Slept well. Run as planned."), text_reply("No sleep data.")])
+    claude = FakeClaude([text_reply("Slept well. Run as planned."), text_reply("Again.")])
     tomorrow = NOW + timedelta(days=1)
     clock = {"now": tomorrow}
     coach = Coach(seeded, claude, SETTINGS, now=lambda: clock["now"])
@@ -601,42 +611,47 @@ def test_checkin_waits_for_last_nights_sleep(seeded: sessionmaker[Session]) -> N
         seeded, coach, Notifier("https://ntfy.sh", None), now=lambda: clock["now"]
     )
 
-    proactive.expect_checkin()
     proactive.after_sync()
-    assert [r for r in claude.requests if "morning check-in" in json.dumps(r["messages"])] == []
+    assert checkin_requests(claude) == []
 
-    with seeded() as session:
-        raw_store.put_daily(session, tomorrow.date(), "sleep", daily("sleep", tomorrow.date()))
-        rebuild_all(session)
-        session.commit()
+    add_sleep(seeded, tomorrow.date())
     proactive.after_sync()
-    checkins = [r for r in claude.requests if "morning check-in" in json.dumps(r["messages"])]
-    assert len(checkins) == 1
-    assert "has not uploaded last night" not in json.dumps(checkins[0]["messages"])
-    assert proactive.checkin_deadline() is None
+    assert len(checkin_requests(claude)) == 1
+
+    proactive.after_sync()
+    assert len(checkin_requests(claude)) == 1
 
 
-def test_checkin_goes_out_at_the_deadline_without_sleep_data(
-    seeded: sessionmaker[Session],
-) -> None:
-    claude = FakeClaude([text_reply("No sleep data yet. Keep it easy.")])
+def test_checkin_waits_for_the_checkin_time(seeded: sessionmaker[Session]) -> None:
+    claude = FakeClaude([text_reply("Slept well. Run as planned.")])
+    tomorrow = NOW + timedelta(days=1)
+    clock = {"now": tomorrow.replace(hour=6, minute=5)}
+    coach = Coach(seeded, claude, SETTINGS, now=lambda: clock["now"])
+    proactive = ProactiveCoach(
+        seeded, coach, Notifier("https://ntfy.sh", None), now=lambda: clock["now"]
+    )
+    add_sleep(seeded, tomorrow.date())
+
+    proactive.after_sync()
+    assert checkin_requests(claude) == []
+
+    clock["now"] = tomorrow.replace(hour=6, minute=30)
+    proactive.after_sync()
+    assert len(checkin_requests(claude)) == 1
+
+
+def test_checkin_is_not_repeated_after_a_restart(seeded: sessionmaker[Session]) -> None:
+    claude = FakeClaude([text_reply("Slept well. Run as planned."), text_reply("Again.")])
     tomorrow = NOW + timedelta(days=1)
     coach = Coach(seeded, claude, SETTINGS, now=lambda: tomorrow)
-    proactive = ProactiveCoach(
-        seeded, coach, Notifier("https://ntfy.sh", None), now=lambda: tomorrow
-    )
-    with seeded() as session:
-        session.add_all(
-            ActivityFeedback(activity_id=activity_id, created_at=NOW) for activity_id in (1, 2)
+    add_sleep(seeded, tomorrow.date())
+
+    for _ in range(2):
+        restarted = ProactiveCoach(
+            seeded, coach, Notifier("https://ntfy.sh", None), now=lambda: tomorrow
         )
-        session.commit()
-
-    proactive.expect_checkin()
-    proactive.after_sync()
-    assert claude.requests == []
-
-    assert proactive.checkin_deadline() == "No sleep data yet. Keep it easy."
-    assert "has not uploaded last night" in json.dumps(claude.requests[0]["messages"])
+        restarted.after_sync()
+    assert len(checkin_requests(claude)) == 1
 
 
 def race_goal(sessions: sessionmaker[Session], day: date) -> None:

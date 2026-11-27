@@ -17,7 +17,6 @@ log = logging.getLogger(__name__)
 SYNC_HOURS = "5-23"
 SYNC_MINUTE = 5
 SYNC_SPACING_MIN = 10
-CHECKIN_WAIT_HOURS = 2
 FAILED_SYNCS_BEFORE_ALERT = 3
 
 
@@ -122,11 +121,6 @@ class ScheduledProfile:
     watch: TomorrowOnWatch | None = None
 
 
-def sync_then_checkin(runner: SyncRunner, proactive: ProactiveCoach) -> None:
-    proactive.expect_checkin()
-    runner.run_recent()
-
-
 def schedule_profile(
     scheduler: BackgroundScheduler,
     profile: ScheduledProfile,
@@ -154,18 +148,11 @@ def schedule_profile(
         return
     hour, minute = hour_minute(schedule.checkin_time)
     scheduler.add_job(
-        lambda: sync_then_checkin(profile.runner, proactive),
+        profile.runner.run_recent,
         "cron",
         hour=hour,
         minute=minute,
         id=f"morning_checkin_{profile.slug}",
-    )
-    scheduler.add_job(
-        proactive.checkin_deadline,
-        "cron",
-        hour=(hour + CHECKIN_WAIT_HOURS) % 24,
-        minute=minute,
-        id=f"checkin_deadline_{profile.slug}",
     )
     hour, minute = hour_minute(schedule.review_time)
     scheduler.add_job(

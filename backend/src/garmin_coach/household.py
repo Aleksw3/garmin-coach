@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import time, timedelta
 from typing import Any
 
 import anthropic
@@ -16,6 +16,7 @@ from garmin_coach.config import Settings
 from garmin_coach.evidence.fetch import EvidenceFetcher
 from garmin_coach.evidence.pubmed import PubMed
 from garmin_coach.evidence.summarize import Summarizer
+from garmin_coach.jobs import hour_minute
 from garmin_coach.profiles import athlete, create_profile, open_profile, profile_slugs, slug_for
 from garmin_coach.sync import SyncService
 
@@ -76,7 +77,8 @@ class Household:
         )
         notifier = ProfileNotifier(self.notifier, slug, read_topic)
         window = timedelta(hours=self.settings.feedback_window_hours)
-        proactive = ProactiveCoach(sessions, coach, notifier, window)
+        checkin_time = time(*hour_minute(self.settings.checkin_time))
+        proactive = ProactiveCoach(sessions, coach, notifier, window, checkin_time=checkin_time)
         runtime = make_profile(
             slug,
             sessions,

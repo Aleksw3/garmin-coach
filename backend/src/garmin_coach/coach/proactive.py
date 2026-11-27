@@ -2,7 +2,7 @@ import logging
 import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -19,11 +19,13 @@ from garmin_coach.coach.race import (
 )
 from garmin_coach.models import Activity, ActivityFeedback, Conversation, DailyWellness
 from garmin_coach.reports import week_start
+from garmin_coach.sync import get_state, set_state
 
 log = logging.getLogger(__name__)
 
 MAX_FEEDBACK_PER_SYNC = 3
 MAX_FEEDBACK_ATTEMPTS = 3
+LAST_CHECKIN = "last_checkin"
 QUICK_EFFORTS = {"easy": 3, "moderate": 5, "hard": 8}
 
 CHECKIN_PROMPT = """\
@@ -32,11 +34,6 @@ HR against the normal range, the recent load, and today's planned sessions. In a
 sentences, say how recovered I look and whether to do today's session as planned. If \
 recovery clearly calls for a change, propose it with propose_changes and say so. If nothing \
 is planned today, say what would fit."""
-
-NO_SLEEP_DATA_NOTE = (
-    " The watch has not uploaded last night yet, so the sleep, HRV and resting HR you can "
-    "read are from earlier nights. Say that, and judge from the load and the days before."
-)
 
 FEEDBACK_PROMPT = """\
 Scheduled feedback on activity {id} ({name}, {start:%A %d %B %H:%M}). Read it with \
@@ -67,13 +64,14 @@ class ProactiveCoach:
         notifier: Sender,
         feedback_window: timedelta = timedelta(hours=36),
         now: Callable[[], datetime] = datetime.now,
+        checkin_time: time = time(6, 30),
     ) -> None:
         self.sessions = sessions
         self.coach = coach
         self.notifier = notifier
         self.feedback_window = feedback_window
         self.now = now
-        self._checkin_due: date | None = None
+        self.checkin_time = checkin_time
         self._feedback_lock = threading.Lock()
         self._failed_attempts: Counter[int] = Counter()
 
@@ -135,22 +133,23 @@ class ProactiveCoach:
             wellness = session.get(DailyWellness, day)
             return wellness is not None and wellness.sleep_s is not None
 
-    def expect_checkin(self) -> None:
-        self._checkin_due = self.now().date()
+    def _checkin_waiting(self) -> bool:
+        now = self.now()
+        if now.time() < self.checkin_time:
+            return False
+        with self.sessions() as session:
+            return get_state(session, LAST_CHECKIN) != now.date().isoformat()
 
     def after_sync(self) -> None:
-        day = self.now().date()
-        if self._checkin_due == day and self._slept_last_night(day):
+        if self._checkin_waiting() and self._slept_last_night(self.now().date()):
             self.morning_checkin()
         self.activity_feedback()
 
-    def checkin_deadline(self) -> str | None:
-        return self.morning_checkin() if self._checkin_due == self.now().date() else None
-
     def morning_checkin(self) -> str | None:
         day = self.now().date()
-        self._checkin_due = None
         with self.sessions() as session:
+            set_state(session, LAST_CHECKIN, day.isoformat())
+            session.commit()
             race_today = race_on(session, day)
             race_note = checkin_note(session, day)
             purpose = "review" if brief_due(session, day) else "checkin"
@@ -158,8 +157,6 @@ class ProactiveCoach:
             prompt = RACE_DAY_PROMPT.format(day=day, title=race_today.title)
         else:
             prompt = CHECKIN_PROMPT.format(day=day) + race_note
-        if not self._slept_last_night(day):
-            prompt += NO_SLEEP_DATA_NOTE
         return self._run(purpose, f"Morning check-in, {day:%d %b}", prompt, "Morning check-in")
 
     def weekly_review(self) -> str | None:

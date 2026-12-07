@@ -109,3 +109,52 @@ def test_version_names_the_checked_out_commit(client: TestClient) -> None:
 
     assert version["commit"] == commit
     assert version["subject"]
+
+
+def test_saving_commute_places_retags_the_rides(
+    client: TestClient, sessions: sessionmaker[Session]
+) -> None:
+    home, office, second_office = (59.30, 5.50), (59.35, 5.60), (59.40, 5.70)
+    with sessions() as session:
+        for activity_id, start, end in [
+            (10, home, office),
+            (11, office, home),
+            (12, home, second_office),
+            (13, second_office, home),
+        ]:
+            summary = activity_summary(
+                activity_id, f"2026-10-{activity_id} 07:00:00", type_key="cycling"
+            )
+            summary["startLatitude"], summary["startLongitude"] = start
+            summary["endLatitude"], summary["endLongitude"] = end
+            raw_store.put_activity(session, activity_id, "summary", summary)
+        rebuild_all(session)
+        session.commit()
+
+    before = client.get("/api/commute-places").json()
+    assert before["places"] == []
+    assert before["commutes"] == 0
+    assert before["uses_saved_places"] is False
+    assert [(s["lat"], s["visits"], s["last_visit"]) for s in before["suggestions"]] == [
+        (59.30, 4, "2026-10-13"),
+        (59.35, 2, "2026-10-11"),
+        (59.40, 2, "2026-10-13"),
+    ]
+
+    for name, (lat, lon) in [("Home", home), ("Office", office), ("Other", second_office)]:
+        body = client.post("/api/commute-places", json={"name": name, "lat": lat, "lon": lon})
+        assert body.status_code == 200
+    after = body.json()
+    assert [place["name"] for place in after["places"]] == ["Home", "Office", "Other"]
+    assert after["commutes"] == 4
+    assert after["suggestions"] == []
+
+    office_id = after["places"][1]["id"]
+    assert client.delete(f"/api/commute-places/{office_id}").json()["commutes"] == 2
+    assert client.delete(f"/api/commute-places/{office_id}").status_code == 404
+    assert (
+        client.post(
+            "/api/commute-places", json={"name": "Nowhere", "lat": 120, "lon": 0}
+        ).status_code
+        == 422
+    )

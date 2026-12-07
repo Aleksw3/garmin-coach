@@ -73,6 +73,17 @@ class Activity(Base):
     descents_scanned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
+class CommutePlace(Base):
+    """A home or office. A bike ride from one saved place to another is a commute."""
+
+    __tablename__ = "commute_place"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(60))
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+
+
 class ActivityHeartRate(Base):
     __tablename__ = "activity_heart_rate"
 

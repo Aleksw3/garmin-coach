@@ -730,3 +730,22 @@ export const garminLogin = (email: string, password: string) =>
   request<Garmin>('/api/garmin/login', json('POST', { email, password }))
 export const garminCode = (code: string) => request<Garmin>('/api/garmin/code', json('POST', { code }))
 export const startBackfill = (days: number) => request<Garmin>('/api/garmin/backfill', json('POST', { days }))
+
+export type CommutePlaceInput = { name: string; lat: number; lon: number }
+
+export type CommutePlace = CommutePlaceInput & { id: number }
+
+export type PlaceSuggestion = { lat: number; lon: number; visits: number; last_visit: string | null }
+
+export type CommutePlaces = {
+  places: CommutePlace[]
+  suggestions: PlaceSuggestion[]
+  uses_saved_places: boolean
+  commutes: number
+}
+
+export const fetchCommutePlaces = () => request<CommutePlaces>('/api/commute-places')
+export const addCommutePlace = (place: CommutePlaceInput) =>
+  request<CommutePlaces>('/api/commute-places', json('POST', place))
+export const deleteCommutePlace = (id: number) =>
+  request<CommutePlaces>(`/api/commute-places/${id}`, { method: 'DELETE' })

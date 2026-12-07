@@ -103,7 +103,7 @@ Coaching tables:
 - The first backfill fetches 24 months at a low rate (one request every 2 seconds) so it doesn't trip Garmin's rate limit. For a history of about 600 activities that is about 6,200 calls and 4 hours. It can resume after an interruption.
 - A login with credentials took 55 seconds in Phase 0. A login with saved tokens took 0.5 seconds. The sync always uses saved tokens and only asks for credentials when Garmin rejects them.
 - Garmin tokens are stored in the data volume. A failed login raises a visible banner in the UI and an ntfy message.
-- An activity is tagged as a commute when it is a bike ride that starts and ends near the saved home and work locations. A manual toggle overrides the tag.
+- An activity is tagged as a commute when it is a bike ride that starts within 400 m of one saved commute place and ends within 400 m of another. The places, a home and any number of offices, are saved on the Settings page and stored in `commute_place`. With fewer than two saved places the app uses the two places where the most rides start and end. The `commute_override` column on an activity overrides the tag.
 
 ## Metrics
 

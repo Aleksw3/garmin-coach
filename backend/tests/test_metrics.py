@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from garmin_coach import raw_store
-from garmin_coach.metrics.commute import tag_commutes
+from garmin_coach.metrics.commute import tag_commutes, unsaved_places
 from garmin_coach.metrics.load import (
     activity_load,
     athlete_heart_rates,
@@ -26,7 +26,7 @@ from garmin_coach.metrics.strength import (
     sets_per_muscle,
 )
 from garmin_coach.metrics.summary import running_lines
-from garmin_coach.models import Activity, AthleteProfile, StrengthSetOverride
+from garmin_coach.models import Activity, AthleteProfile, CommutePlace, StrengthSetOverride
 from garmin_coach.normalize import rebuild_all
 from tests.garmin_data import activity_summary, exercise_sets
 
@@ -260,6 +260,25 @@ def test_commutes_are_rides_between_the_two_most_visited_places(session: Session
     session.get_one(Activity, 1).commute_override = False
     tag_commutes(session)
     assert session.get_one(Activity, 1).is_commute is False
+
+
+def test_saved_places_replace_the_two_most_visited_places(session: Session) -> None:
+    home, office, second_office, cabin = (59.30, 5.50), (59.35, 5.60), (59.40, 5.70), (60.0, 6.0)
+    rides = [ride(i, home, office) for i in range(1, 6)]
+    rides += [ride(6, home, second_office), ride(7, second_office, office), ride(8, home, cabin)]
+    rides.append(ride(9, home, home))
+    for summary in rides:
+        raw_store.put_activity(session, summary["activityId"], "summary", summary)
+    rebuild_all(session)
+    assert {a.id for a in session.query(Activity).filter(Activity.is_commute)} == set(range(1, 6))
+
+    for name, (lat, lon) in [("Home", home), ("Office", office), ("Other", second_office)]:
+        session.add(CommutePlace(name=name, lat=lat, lon=lon))
+    session.flush()
+    tag_commutes(session)
+
+    assert {a.id for a in session.query(Activity).filter(Activity.is_commute)} == set(range(1, 8))
+    assert [(p.lat, p.lon, p.visits) for p in unsaved_places(session, 5)] == []
 
 
 def test_run_weeks_flag_a_jump_in_descent(session: Session) -> None:

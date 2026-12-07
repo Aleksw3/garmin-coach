@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from garmin_coach.api.activity_routes import router as activity_router
 from garmin_coach.api.coach_routes import router as coach_router
+from garmin_coach.api.commute_routes import router as commute_router
 from garmin_coach.api.course_routes import router as course_router
 from garmin_coach.api.evidence_routes import router as evidence_router
 from garmin_coach.api.hill_routes import router as hill_router
@@ -73,6 +74,7 @@ def create_app(
     app.include_router(evidence_router)
     app.include_router(zone_router)
     app.include_router(hill_router)
+    app.include_router(commute_router)
     app.include_router(setup_router)
 
     @app.get("/health")

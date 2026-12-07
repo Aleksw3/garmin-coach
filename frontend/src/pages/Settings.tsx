@@ -14,6 +14,7 @@ import {
 import { dailyCostOption } from '../charts'
 import { Card, DataTable, TableToggle } from '../components/Card'
 import { Chart } from '../components/Chart'
+import { CommutePlacesCard } from '../components/CommutePlaces'
 import { ClaudeForm, GarminStatus, KeyHelp } from '../components/Setup'
 import { addDays, localToday, number, shortDate } from '../format'
 import { useTheme } from '../theme'
@@ -292,6 +293,7 @@ export function SettingsPage() {
         </a>
       </Card>
       <NotificationsCard />
+      <CommutePlacesCard />
       <Card title="API cost this month" subtitle="Claude API spending for everyone against the shared monthly budget">
         <BudgetMeter usage={data} />
       </Card>

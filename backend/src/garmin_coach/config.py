@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     def research_database_path(self) -> Path:
         return self.data_dir / "research.db"
 
+    @property
+    def errors_path(self) -> Path:
+        return self.data_dir / "errors.jsonl"
+
     def profile_dir(self, slug: str) -> Path:
         return self.profiles_dir / slug
 

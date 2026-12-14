@@ -167,6 +167,12 @@ export type Version = { commit: string | null; committed_at: string | null; subj
 
 export const fetchVersion = () => request<Version>('/api/version')
 
+export type LoggedError = { at: string; source: string; message: string; traceback: string | null }
+
+export type ErrorReport = { errors: LoggedError[]; report: string }
+
+export const fetchErrors = () => request<ErrorReport>('/api/errors')
+
 export type Conversation = { id: number; kind: 'chat' | 'coach'; title: string | null; updated_at: string }
 
 export type ToolCall = { id: string; name: string; input: Record<string, unknown>; ok: boolean | null }

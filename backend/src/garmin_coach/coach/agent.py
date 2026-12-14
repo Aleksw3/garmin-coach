@@ -1,5 +1,6 @@
 import json
 import logging
+import queue
 import threading
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, nullcontext
@@ -36,6 +37,10 @@ changes you proposed and whether I accepted them, and questions that are still o
 out numbers you can look up again with the tools. Write at most 250 words as short bullet \
 points under a few plain headings. Do not call any tools."""
 SUMMARY_INTRO = "Summary of the earlier conversation:\n\n"
+INTERRUPTED_TOOL_CALL = (
+    "This tool call was interrupted before it returned a result. Call it again if you still "
+    "need the answer."
+)
 
 Event = dict[str, Any]
 StreamFactory = Callable[..., AbstractContextManager[Any]]
@@ -108,11 +113,74 @@ def since_summary(session: Session, conversation_id: int) -> list[Message]:
     return list(messages[summaries[-1] :] if summaries else messages)
 
 
+def answer_interrupted_tool_calls(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    repaired: list[dict[str, Any]] = []
+    unanswered: list[str] = []
+    for turn in history:
+        content = turn["content"]
+        if turn["role"] == "user" and unanswered:
+            answered = {block.get("tool_use_id") for block in content}
+            content = [*interrupted_results(unanswered, answered), *content]
+        elif unanswered:
+            repaired.append({"role": "user", "content": interrupted_results(unanswered, set())})
+        repaired.append({"role": turn["role"], "content": content})
+        unanswered = [
+            block["id"]
+            for block in content
+            if turn["role"] == "assistant" and block.get("type") == "tool_use"
+        ]
+    if unanswered:
+        repaired.append({"role": "user", "content": interrupted_results(unanswered, set())})
+    return repaired
+
+
+def interrupted_results(tool_use_ids: list[str], answered: set[Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "tool_result",
+            "tool_use_id": tool_use_id,
+            "content": INTERRUPTED_TOOL_CALL,
+            "is_error": True,
+        }
+        for tool_use_id in tool_use_ids
+        if tool_use_id not in answered
+    ]
+
+
 def model_history(messages: list[Message]) -> list[dict[str, Any]]:
     history: list[dict[str, Any]] = []
     for message in messages:
         append_turn(history, message.role, json.loads(message.content))
-    return history
+    return answer_interrupted_tool_calls(history)
+
+
+def history_outline(history: list[dict[str, Any]], last: int = 6) -> str:
+    """The roles and block types of the last messages, without what the athlete wrote."""
+    first = max(len(history) - last, 0)
+    return "; ".join(
+        f"{index} {turn['role']}: {', '.join(block.get('type', '?') for block in turn['content'])}"
+        for index, turn in enumerate(history[first:], start=first)
+    )
+
+
+def keep_running(events: Iterator[Event]) -> Iterator[Event]:
+    """Run the events in a thread of their own, so they finish when the reader stops."""
+    finished = object()
+    produced: queue.SimpleQueue[Any] = queue.SimpleQueue()
+
+    def produce() -> None:
+        try:
+            for event in events:
+                produced.put(event)
+        except Exception:
+            log.exception("The coach reply failed")
+            produced.put(error("The coach reply failed with an internal error. Try again."))
+        finally:
+            produced.put(finished)
+
+    threading.Thread(target=produce, daemon=True).start()
+    while (event := produced.get()) is not finished:
+        yield event
 
 
 def final_value(generator: Generator[Event, None, Any]) -> Any:
@@ -333,7 +401,13 @@ class Coach:
             try:
                 message = yield from self._call_model(history, choice)
             except anthropic.APIError as api_error:
-                log.exception("Claude API call failed")
+                log.exception(
+                    "Claude API call failed in conversation %d (%s, %s). Messages sent: %s",
+                    conversation_id,
+                    purpose,
+                    choice.model,
+                    history_outline(history),
+                )
                 yield error(f"The Claude API call failed: {api_error}")
                 return
             if message is None:

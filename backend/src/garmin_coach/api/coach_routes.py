@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from garmin_coach.api.profile import ProfileDep, ProfileRuntime, SessionDep
-from garmin_coach.coach.agent import CoachError
+from garmin_coach.coach.agent import CoachError, keep_running
 from garmin_coach.coach.usage import month_spend, month_start
 from garmin_coach.models import ApiUsage, AthleteProfile, CoachNote, Conversation, Goal, Message
 from garmin_coach.profiles import athlete
@@ -271,7 +271,7 @@ def send_message(
     coach = profile.coach
 
     def events() -> Iterator[str]:
-        for event in coach.reply(conversation_id, body.text, body.purpose):
+        for event in keep_running(coach.reply(conversation_id, body.text, body.purpose)):
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(

@@ -15,6 +15,7 @@ import { dailyCostOption } from '../charts'
 import { Card, DataTable, TableToggle } from '../components/Card'
 import { Chart } from '../components/Chart'
 import { CommutePlacesCard } from '../components/CommutePlaces'
+import { ErrorReport } from '../components/ErrorReport'
 import { ClaudeForm, GarminStatus, KeyHelp } from '../components/Setup'
 import { addDays, localToday, number, shortDate } from '../format'
 import { useTheme } from '../theme'
@@ -349,6 +350,13 @@ export function SettingsPage() {
             Show the last {MORE_RECENT_ROWS} calls
           </button>
         )}
+      </Card>
+      <Card
+        title="Error report"
+        subtitle="The last 50 errors the server logged for everyone, with the running version"
+        className="lg:col-span-2"
+      >
+        <ErrorReport />
       </Card>
     </div>
   )

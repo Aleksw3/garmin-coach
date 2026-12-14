@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
 from garmin_coach.api.activity_routes import router as activity_router
@@ -17,11 +18,17 @@ from garmin_coach.api.profile import ProfileRuntime
 from garmin_coach.api.routes import router
 from garmin_coach.api.setup_routes import router as setup_router
 from garmin_coach.api.zone_routes import router as zone_router
+from garmin_coach.errors import ErrorEntry, ErrorLog, watch_errors
 from garmin_coach.evidence.fetch import EvidenceFetcher
 from garmin_coach.garmin.connect import GarminWebLogin
 from garmin_coach.household import Household
 from garmin_coach.jobs import DEFAULT_SCHEDULE, Schedule, ScheduledProfile, start_scheduler
 from garmin_coach.version import Version, running_version
+
+
+class ErrorReportOut(BaseModel):
+    errors: list[ErrorEntry]
+    report: str
 
 
 def create_app(
@@ -34,9 +41,14 @@ def create_app(
     household: Household | None = None,
     garmin_login: GarminWebLogin | None = None,
     backup: Callable[[], object] | None = None,
+    errors_path: Path | None = None,
 ) -> FastAPI:
+    version = running_version()
+    errors = ErrorLog(errors_path, version)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        stop_watching_errors = watch_errors(errors)
         scheduler = (
             start_scheduler(
                 [
@@ -55,6 +67,7 @@ def create_app(
         app.state.scheduler = None
         if scheduler is not None:
             scheduler.shutdown(wait=False)
+        stop_watching_errors()
 
     app = FastAPI(title="Garmin coach", lifespan=lifespan)
     app.state.profiles = (
@@ -66,6 +79,7 @@ def create_app(
     app.state.scheduler = None
     app.state.household = household
     app.state.garmin_login = garmin_login or GarminWebLogin()
+    app.state.errors = errors
     app.include_router(router)
     app.include_router(coach_router)
     app.include_router(plan_router)
@@ -81,11 +95,13 @@ def create_app(
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    version = running_version()
-
     @app.get("/api/version")
     def get_version() -> Version:
         return version
+
+    @app.get("/api/errors")
+    def get_errors() -> ErrorReportOut:
+        return ErrorReportOut(errors=errors.newest_first(), report=errors.report())
 
     if frontend_dir is not None and frontend_dir.is_dir():
         app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")

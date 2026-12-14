@@ -284,6 +284,7 @@ def command_serve(args: argparse.Namespace) -> None:
         ),
         household=household,
         backup=lambda: backup_all(settings),
+        errors_path=settings.errors_path,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

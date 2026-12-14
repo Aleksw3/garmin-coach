@@ -11,6 +11,7 @@ import {
 } from '../api'
 import { applyEvent, type Pending } from '../chatEvents'
 import { Bubble } from '../components/ChatParts'
+import { ErrorReportToggle } from '../components/ErrorReport'
 import { number } from '../format'
 
 const STARTERS = [
@@ -196,7 +197,12 @@ function Thread({
             {busy && !pending.coach && pending.tools.length === 0 && (
               <p className="text-sm text-muted">The coach is thinking…</p>
             )}
-            {pending.error && <p className="text-sm text-critical">{pending.error}</p>}
+            {pending.error && (
+              <>
+                <p className="text-sm text-critical">{pending.error}</p>
+                <ErrorReportToggle />
+              </>
+            )}
           </>
         )}
         {cost && !busy && (

@@ -3,9 +3,12 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import anthropic
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -13,13 +16,21 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from garmin_coach import raw_store
 from garmin_coach.api.coach_routes import chat_items
-from garmin_coach.coach.agent import SUMMARY_PROMPT, Coach, CoachError, coach_settings, title_from
+from garmin_coach.coach.agent import (
+    SUMMARY_PROMPT,
+    Coach,
+    CoachError,
+    coach_settings,
+    keep_running,
+    title_from,
+)
 from garmin_coach.coach.notify import Notifier
 from garmin_coach.coach.proactive import ProactiveCoach
 from garmin_coach.coach.prompt import context_block
 from garmin_coach.coach.tools import ToolContext, run_tool, tool_definitions
 from garmin_coach.coach.usage import cost_usd
 from garmin_coach.config import Settings
+from garmin_coach.errors import ErrorLog
 from garmin_coach.models import (
     Activity,
     ApiUsage,
@@ -320,6 +331,79 @@ def test_cost() -> None:
     assert cost_usd("claude-sonnet-5-5", 0, 1_000_000, 1_000_000, 1_000_000) == pytest.approx(
         2.5 + 0.2 + 10.0
     )
+
+
+def test_interrupted_tool_calls_get_a_result_on_the_next_turn(
+    seeded: sessionmaker[Session],
+) -> None:
+    claude = FakeClaude(
+        [
+            tool_reply("find_garmin_exercises", {"term": "squat"}),
+            text_reply("Here is the block."),
+        ]
+    )
+    coach = make_coach(seeded, claude)
+    interrupted = coach.reply(1, "Set up a new block")
+    while next(interrupted)["type"] != "tool_call":
+        pass
+    interrupted.close()
+
+    events = list(coach.reply(1, "Did you stop?"))
+
+    assert [e["type"] for e in events] == ["text", "done"]
+    assistant, user = claude.requests[1]["messages"][-2:]
+    assert assistant["content"][1]["id"] == "tool_1"
+    assert user["content"][0]["tool_use_id"] == "tool_1"
+    assert user["content"][0]["is_error"] is True
+    assert user["content"][-1]["text"] == "Did you stop?"
+
+
+def test_a_reply_finishes_after_the_reader_leaves(seeded: sessionmaker[Session]) -> None:
+    claude = FakeClaude(
+        [
+            tool_reply("find_garmin_exercises", {"term": "squat"}),
+            text_reply("Here is the block."),
+        ]
+    )
+    coach = make_coach(seeded, claude)
+    events = keep_running(coach.reply(1, "Set up a new block"))
+    while next(events)["type"] != "tool_call":
+        pass
+    events.close()
+
+    assert coach._lock.acquire(timeout=5)
+    coach._lock.release()
+    with seeded() as session:
+        messages = session.scalars(select(Message).order_by(Message.id)).all()
+    assert [m.role for m in messages] == ["user", "assistant", "user", "assistant"]
+
+
+def test_logged_errors_end_up_in_the_error_report(
+    seeded: sessionmaker[Session], tmp_path: Path
+) -> None:
+    class FailingClaude:
+        def __call__(self, **_: Any) -> FakeStream:
+            raise anthropic.APIConnectionError(request=httpx2.Request("POST", "https://claude"))
+
+    def make_service() -> SyncService:
+        return SyncService(FakeGarmin([]), seeded, request_delay=0, sleep=lambda _: None)
+
+    coach = Coach(seeded, FailingClaude(), SETTINGS, now=lambda: NOW)
+    errors_path = tmp_path / "errors.jsonl"
+    with TestClient(single_app(seeded, make_service, coach, errors_path=errors_path)) as client:
+        events = list(coach.reply(1, "Hello"))
+        report = client.get("/api/errors").json()
+
+    assert events[0]["type"] == "error"
+    assert len(report["errors"]) == 1
+    logged = report["errors"][0]
+    assert logged["source"] == "garmin_coach.coach.agent"
+    assert "conversation 1 (chat, claude-sonnet-5-5)" in logged["message"]
+    assert logged["message"].endswith("Messages sent: 0 user: text, text")
+    assert "APIConnectionError" in logged["traceback"]
+    assert "Hello" not in report["report"]
+    assert logged["message"] in report["report"]
+    assert ErrorLog(errors_path).newest_first()[0].message == logged["message"]
 
 
 def test_chat_api_streams_events(seeded: sessionmaker[Session]) -> None:
